@@ -86,7 +86,15 @@ router.post(
       }))
     );
 
-    res.status(201).json({ files: docs.map(toPublic) });
+        const publicFiles = docs.map(toPublic);
+
+    // Tell everyone in this session's room that new files arrived
+    req.app
+      .get("io")
+      .to(`session:${req.params.token}`)
+      .emit("file:new", { files: publicFiles });
+
+    res.status(201).json({ files: publicFiles });
   }
 );
 

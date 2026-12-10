@@ -3,7 +3,7 @@ const Session = require("../models/Session");
 
 // Compares two secrets safely (not fooled by timing tricks)
 function safeEqual(a, b) {
-  if (!a || !b) return false;
+  if (typeof a !== "string" || typeof b !== "string" || !a || !b) return false;
   const bufA = Buffer.from(a);
   const bufB = Buffer.from(b);
   return bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
@@ -54,4 +54,4 @@ function requireApproved(req, res, next) {
   next();
 }
 
-module.exports = { authenticate, requireRole, requireApproved };
+module.exports = { authenticate, requireRole, requireApproved, safeEqual };

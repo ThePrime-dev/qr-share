@@ -6,6 +6,7 @@ const { UPLOAD_DIR } = require("../middleware/upload");
 
 // Delete the real files from disk, then their database records
 async function removeFiles(files) {
+  if (!files.length) return;
   await Promise.all(
     files.map((f) =>
       fs.promises.unlink(path.join(UPLOAD_DIR, f.storedName)).catch(() => {})
@@ -44,4 +45,4 @@ function startCleanup() {
   setInterval(runCleanup, 60 * 1000);
 }
 
-module.exports = { startCleanup };
+module.exports = { startCleanup, removeFiles };
