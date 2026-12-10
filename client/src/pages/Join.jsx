@@ -3,6 +3,7 @@ import { useParams } from "react-router-dom";
 import { getSession, joinSession, endSession } from "../api/client";
 import useSocket from "../hooks/useSocket";
 import { detectDevice } from "../utils/device";
+import Transfer from "../components/Transfer";
 
 export default function Join() {
   const { token } = useParams(); // the part after /join/ in the URL
@@ -72,7 +73,7 @@ export default function Join() {
 
   return (
     <main className="page">
-      <div className="card">
+      <div className={`card ${phase === "approved" ? "card-wide" : ""}`}>
         <h1>QR Share</h1>
 
         {phase === "checking" && <p className="muted">Checking QR code…</p>}
@@ -104,16 +105,16 @@ export default function Join() {
         )}
 
         {phase === "approved" && (
-          <>
-            <div className="device-card">
-              <span className="dot" /> Connected to the PC
-            </div>
-            <p className="muted">File transfer comes in the next step.</p>
-            <button className="btn btn-danger" onClick={handleDisconnect}>
-              Disconnect
-            </button>
-          </>
-        )}
+  <>
+    <div className="device-card">
+      <span className="dot" /> Connected to the PC
+    </div>
+    <Transfer token={token} role="guest" secret={deviceKey} />
+    <button className="btn btn-danger" onClick={handleDisconnect}>
+      Disconnect
+    </button>
+  </>
+)}
 
         {phase === "denied" && (
           <p className="error">The computer denied this connection.</p>

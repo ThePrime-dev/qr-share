@@ -1,3 +1,4 @@
+import Transfer from "../components/Transfer";
 import { useState, useEffect, useCallback } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import {
@@ -112,7 +113,7 @@ export default function Host() {
 
   return (
     <main className="page">
-      <div className="card">
+      <div className={`card ${status === "approved" ? "card-wide" : ""}`}>
         <h1>QR Share</h1>
         <p className="muted">
           Send files between your phone and this computer. No login, no app.
@@ -157,16 +158,16 @@ export default function Host() {
         )}
 
         {status === "approved" && (
-          <>
-            <div className="device-card">
-              <span className="dot" /> Connected to <strong>{deviceName}</strong>
-            </div>
-            <p className="muted">File transfer comes in the next step.</p>
-            <button className="btn btn-danger" onClick={handleDisconnect}>
-              Disconnect
-            </button>
-          </>
-        )}
+  <>
+    <div className="device-card">
+      <span className="dot" /> Connected to <strong>{deviceName}</strong>
+    </div>
+    <Transfer token={session.token} role="host" secret={session.hostKey} />
+    <button className="btn btn-danger" onClick={handleDisconnect}>
+      Disconnect
+    </button>
+  </>
+)}
 
         {status === "expired" && (
           <>
