@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
-import { getSession, joinSession, endSession } from "../api/client";
+import { getSession, joinSession, endSession, whoAmI } from "../api/client";
 import useSocket from "../hooks/useSocket";
-import { detectDevice } from "../utils/device";
 import Transfer from "../components/Transfer";
+import { detectDevice } from "../utils/device";
+import { saveItem, loadItem, removeItem } from "../utils/storage";
 
 export default function Join() {
   const { token } = useParams(); // the part after /join/ in the URL
@@ -14,14 +15,63 @@ export default function Join() {
   const [deviceKey, setDeviceKey] = useState(null);
   const [error, setError] = useState("");
 
-  // 1. When the page opens, check the QR is still valid
+  // 1. When the page opens, decide what to show
   useEffect(() => {
-    getSession(token)
-      .then((s) => setPhase(s.status === "waiting" ? "ready" : "invalid"))
-      .catch(() => setPhase("invalid"));
+    let cancelled = false;
+
+    async function check() {
+      // Did THIS tab already join this QR before (and then reload)?
+      const savedKey = loadItem(`device:${token}`);
+
+      try {
+        const s = await getSession(token);
+        if (cancelled) return;
+
+        if (savedKey) {
+          if (s.status === "approved") {
+            // Check the saved key still works, then continue where we left off
+            try {
+              await whoAmI(token, "guest", savedKey);
+              if (cancelled) return;
+              setDeviceKey(savedKey);
+              setPhase("approved");
+            } catch {
+              removeItem(`device:${token}`);
+              if (!cancelled) setPhase("invalid");
+            }
+            return;
+          }
+          if (s.status === "pending") {
+            setDeviceKey(savedKey);
+            setPhase("waiting");
+            return;
+          }
+          // waiting or denied: the saved key is useless
+          removeItem(`device:${token}`);
+        }
+
+        setPhase(s.status === "waiting" ? "ready" : "invalid");
+      } catch {
+        // the session no longer exists
+        if (savedKey) removeItem(`device:${token}`);
+        if (!cancelled) setPhase(savedKey ? "ended" : "invalid");
+      }
+    }
+
+    check();
+    return () => {
+      cancelled = true;
+    };
   }, [token]);
 
-  // 2. Live events (only connects once we have a deviceKey)
+  // 2. Forget the saved key once the session is over
+  useEffect(() => {
+    if (phase === "ended" || phase === "denied") {
+      removeItem(`device:${token}`);
+    }
+  }, [phase, token]);
+
+  // 3. Live events (only connects once we have a deviceKey)
   useSocket(
     { token, deviceKey },
     {
@@ -31,9 +81,7 @@ export default function Join() {
     }
   );
 
-  // 3. Safety net: while waiting, also ask the server every 3 seconds.
-  // This covers the tiny chance that the live message arrives
-  // before our socket has finished connecting.
+  // 4. Safety net: while waiting, also ask the server every 3 seconds
   useEffect(() => {
     if (phase !== "waiting") return;
     const id = setInterval(async () => {
@@ -49,11 +97,12 @@ export default function Join() {
   }, [phase, token]);
 
   async function handleJoin(e) {
-    e.preventDefault(); // stop the form from reloading the page
+    e.preventDefault();
     setPhase("joining");
     setError("");
     try {
       const res = await joinSession(token, name.trim() || detectDevice());
+      saveItem(`device:${token}`, res.deviceKey); // survive a page reload
       setDeviceKey(res.deviceKey);
       setPhase("waiting");
     } catch (err) {
@@ -68,6 +117,7 @@ export default function Join() {
     } catch {
       // already gone, that is fine
     }
+    removeItem(`device:${token}`);
     setPhase("ended");
   }
 
@@ -105,23 +155,25 @@ export default function Join() {
         )}
 
         {phase === "approved" && (
-  <>
-    <div className="device-card">
-      <span className="dot" /> Connected to the PC
-    </div>
-    <Transfer token={token} role="guest" secret={deviceKey} />
-    <button className="btn btn-danger" onClick={handleDisconnect}>
-      Disconnect
-    </button>
-  </>
-)}
+          <>
+            <div className="device-card">
+              <span className="dot" /> Connected to the PC
+            </div>
+            <Transfer token={token} role="guest" secret={deviceKey} />
+            <button className="btn btn-danger" onClick={handleDisconnect}>
+              Disconnect
+            </button>
+          </>
+        )}
 
         {phase === "denied" && (
           <p className="error">The computer denied this connection.</p>
         )}
 
         {phase === "ended" && (
-          <p className="muted">This session has ended. Scan a new QR code to connect again.</p>
+          <p className="muted">
+            This session has ended. Scan a new QR code to connect again.
+          </p>
         )}
 
         {phase === "invalid" && (

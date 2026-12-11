@@ -1,10 +1,16 @@
-import { useState, useEffect, useCallback } from "react";
-import { listFiles, uploadFiles, getDownloadUrl } from "../api/client";
+import { useState, useEffect, useCallback, useRef } from "react";
+import {
+  listFiles,
+  uploadFile,
+  getDownloadUrl,
+  deleteFile,
+} from "../api/client";
 import useSocket from "../hooks/useSocket";
 import FilePicker from "./FilePicker";
+import UploadList from "./UploadList";
 import FileList from "./FileList";
 
-const MAX_FILES = 10;
+const MAX_FILES = 20; // per selection
 const MAX_FILE_MB = 100; // keep the same as MAX_FILE_MB in the server's .env
 
 // Add new files to the list without duplicates, newest first
@@ -18,9 +24,14 @@ function mergeFiles(current, incoming) {
 
 // Props: token (session), role ("host" or "guest"), secret (hostKey or deviceKey)
 export default function Transfer({ token, role, secret }) {
-  const [files, setFiles] = useState([]);
-  const [progress, setProgress] = useState(null); // null = idle, else 0 to 100
+  const [files, setFiles] = useState([]);     // files stored on the server
+  const [uploads, setUploads] = useState([]); // files waiting, uploading or failed
   const [error, setError] = useState("");
+
+  // Refs remember things between renders without redrawing the screen
+  const queueRef = useRef(Promise.resolve()); // uploads run one after another
+  const cancelsRef = useRef({});              // upload id -> function that stops it
+  const cancelledRef = useRef(new Set());     // ids the user cancelled
 
   // Ask the server for the current list
   const refresh = useCallback(async () => {
@@ -33,14 +44,13 @@ export default function Transfer({ token, role, secret }) {
   }, [token, role, secret]);
 
   // Load the list when the screen opens, then refresh every 30 seconds
-  // (this also removes files that expired on the server)
   useEffect(() => {
     refresh();
     const id = setInterval(refresh, 30000);
     return () => clearInterval(id);
   }, [refresh]);
 
-  // Live: the other device uploaded something
+  // Live events from the other device
   useSocket(
     {
       token,
@@ -49,10 +59,51 @@ export default function Transfer({ token, role, secret }) {
     },
     {
       "file:new": (data) => setFiles((prev) => mergeFiles(prev, data.files)),
+      "file:removed": (data) =>
+        setFiles((prev) => prev.filter((f) => f.id !== data.id)),
     }
   );
 
-  async function handleFiles(chosen) {
+  // ---------- uploading ----------
+
+  function updateUpload(id, changes) {
+    setUploads((prev) => prev.map((u) => (u.id === id ? { ...u, ...changes } : u)));
+  }
+
+  function removeUpload(id) {
+    setUploads((prev) => prev.filter((u) => u.id !== id));
+  }
+
+  // Upload one file. This never throws, so the queue keeps going.
+  async function uploadOne(item) {
+    if (cancelledRef.current.has(item.id)) return; // cancelled while waiting
+
+    updateUpload(item.id, { status: "uploading", progress: 0, error: "" });
+
+    const { promise, cancel } = uploadFile(token, role, secret, item.file, (p) =>
+      updateUpload(item.id, { progress: p })
+    );
+    cancelsRef.current[item.id] = cancel;
+
+    try {
+      const data = await promise;
+      setFiles((prev) => mergeFiles(prev, data.files));
+      removeUpload(item.id);
+    } catch (err) {
+      if (!cancelledRef.current.has(item.id)) {
+        updateUpload(item.id, { status: "failed", error: err.message });
+      }
+    } finally {
+      delete cancelsRef.current[item.id];
+    }
+  }
+
+  // Put a file at the end of the line
+  function enqueue(item) {
+    queueRef.current = queueRef.current.then(() => uploadOne(item));
+  }
+
+  function handleFiles(chosen) {
     if (chosen.length === 0) return;
 
     if (chosen.length > MAX_FILES) {
@@ -69,16 +120,34 @@ export default function Transfer({ token, role, secret }) {
     }
 
     setError("");
-    setProgress(0);
-    try {
-      const data = await uploadFiles(token, role, secret, chosen, setProgress);
-      setFiles((prev) => mergeFiles(prev, data.files));
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setProgress(null);
-    }
+
+    const items = chosen.map((file) => ({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      file,
+      name: file.name,
+      size: file.size,
+      progress: 0,
+      status: "waiting",
+      error: "",
+    }));
+
+    setUploads((prev) => [...prev, ...items]);
+    items.forEach(enqueue);
   }
+
+  function cancelUpload(id) {
+    cancelledRef.current.add(id);
+    cancelsRef.current[id]?.(); // stops it if it is uploading right now
+    removeUpload(id);
+  }
+
+  function retryUpload(item) {
+    cancelledRef.current.delete(item.id);
+    updateUpload(item.id, { status: "waiting", progress: 0, error: "" });
+    enqueue(item);
+  }
+
+  // ---------- downloading and removing ----------
 
   async function handleDownload(file) {
     try {
@@ -93,29 +162,36 @@ export default function Transfer({ token, role, secret }) {
       a.remove();
     } catch (err) {
       setError(err.message);
-      refresh(); // the file may have expired
+      refresh(); // the file may have expired or been removed
+    }
+  }
+
+  async function handleRemove(file) {
+    if (!window.confirm(`Remove "${file.name}" from both devices?`)) return;
+    try {
+      await deleteFile(token, file.id, role, secret);
+      setFiles((prev) => prev.filter((f) => f.id !== file.id));
+    } catch (err) {
+      setError(err.message);
+      refresh();
     }
   }
 
   return (
     <div className="transfer">
-      <FilePicker onFiles={handleFiles} disabled={progress !== null} />
+      <FilePicker onFiles={handleFiles} />
 
-      {progress !== null && (
-        <div className="progress-wrap">
-          <div className="progress-track">
-            <div className="progress-bar" style={{ width: `${progress}%` }} />
-          </div>
-          <span className="progress-text">
-            {progress < 100 ? `Uploading… ${progress}%` : "Finishing…"}
-          </span>
-        </div>
-      )}
+      <UploadList uploads={uploads} onRetry={retryUpload} onCancel={cancelUpload} />
 
       {error && <p className="error">{error}</p>}
 
       <h2 className="section-title">Files</h2>
-      <FileList files={files} role={role} onDownload={handleDownload} />
+      <FileList
+        files={files}
+        role={role}
+        onDownload={handleDownload}
+        onRemove={handleRemove}
+      />
       <p className="muted small">Files are deleted automatically after 10 minutes.</p>
     </div>
   );

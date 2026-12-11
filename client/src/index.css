@@ -282,3 +282,26 @@ h1 {
 .btn-small-secondary:hover {
   background: #e0e7ff;
 }
+
+.row-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.btn-small-danger {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.btn-small-danger:hover {
+  background: #fecaca;
+}
+
+.upload-list {
+  margin-top: 14px;
+}
+
+.upload-list .progress-track {
+  margin-top: 8px;
+}

@@ -6,6 +6,7 @@ const EVENTS = [
   "session:approved",
   "session:denied",
   "file:new",
+  "file:removed",
   "session:ended",
 ];
 

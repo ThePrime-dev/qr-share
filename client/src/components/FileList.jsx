@@ -1,6 +1,6 @@
 import { formatSize } from "../utils/format";
 
-export default function FileList({ files, role, onDownload }) {
+export default function FileList({ files, role, onDownload, onRemove }) {
   if (files.length === 0) {
     return <p className="muted">No files yet. Send one!</p>;
   }
@@ -10,7 +10,6 @@ export default function FileList({ files, role, onDownload }) {
       {files.map((f) => {
         const mine = f.from === role; // did I send this file?
         return (
-          // key helps React track each item in a list
           <li key={f.id} className="file-item">
             <div className="file-info">
               <span className="file-name">{f.name}</span>
@@ -18,12 +17,23 @@ export default function FileList({ files, role, onDownload }) {
                 {formatSize(f.size)} · {mine ? "Sent by you" : "Received"}
               </span>
             </div>
-            <button
-              className={`btn-small ${mine ? "btn-small-secondary" : ""}`}
-              onClick={() => onDownload(f)}
-            >
-              Download
-            </button>
+
+            <div className="row-actions">
+              {mine ? (
+                // The uploader already has the file, so they only get Remove
+                <button
+                  className="btn-small btn-small-danger"
+                  onClick={() => onRemove(f)}
+                >
+                  Remove
+                </button>
+              ) : (
+                // The receiver gets Download
+                <button className="btn-small" onClick={() => onDownload(f)}>
+                  Download
+                </button>
+              )}
+            </div>
           </li>
         );
       })}

@@ -3,10 +3,12 @@ import { useState, useEffect, useCallback } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import {
   createSession,
+  getSession,
   approveSession,
   denySession,
   endSession,
 } from "../api/client";
+import { saveItem, loadItem, removeItem } from "../utils/storage";
 import useSocket from "../hooks/useSocket";
 
 const QR_LIFETIME_SECONDS = 5 * 60; // same as the server's 5 minutes
@@ -29,18 +31,42 @@ export default function Host() {
 
   // Ask the server for a new session (and so a new QR code)
   const startSession = useCallback(async () => {
-    try {
-      const s = await createSession();
-      setSession(s);
-      setDeviceName("");
-      setDeadline(Date.now() + QR_LIFETIME_SECONDS * 1000);
-      setSecondsLeft(QR_LIFETIME_SECONDS);
-      setStatus("waiting");
-    } catch (err) {
-      setError(err.message);
-      setStatus("error");
+  try {
+    // 1. Did this tab already have a session before a refresh? Continue it.
+    const saved = loadItem("host");
+    if (saved) {
+      try {
+        const s = await getSession(saved.token);
+        if (["waiting", "pending", "approved"].includes(s.status)) {
+          setSession({ token: saved.token, hostKey: saved.hostKey });
+          setDeviceName(s.deviceName || "");
+          setDeadline(saved.deadline);
+          setSecondsLeft(
+            Math.max(0, Math.ceil((saved.deadline - Date.now()) / 1000))
+          );
+          setStatus(s.status);
+          return;
+        }
+      } catch {
+        /* that session is gone, so we make a new one below */
+      }
+      removeItem("host");
     }
-  }, []);
+
+    // 2. Otherwise create a brand new session
+    const s = await createSession();
+    const newDeadline = Date.now() + QR_LIFETIME_SECONDS * 1000;
+    saveItem("host", { token: s.token, hostKey: s.hostKey, deadline: newDeadline });
+    setSession(s);
+    setDeviceName("");
+    setDeadline(newDeadline);
+    setSecondsLeft(QR_LIFETIME_SECONDS);
+    setStatus("waiting");
+  } catch (err) {
+    setError(err.message);
+    setStatus("error");
+  }
+}, []);
 
   // When the page opens, create the first session
   useEffect(() => {
@@ -74,6 +100,7 @@ export default function Host() {
   );
 
   function newQR(message = "") {
+    removeItem("host");
     setNotice(message);
     setError("");
     setStatus("creating");
