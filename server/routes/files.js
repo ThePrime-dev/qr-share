@@ -160,4 +160,44 @@ router.get("/download/:ticket", async (req, res) => {
   });
 });
 
+// 5. REMOVE a file (only the person who uploaded it can do this)
+router.delete(
+  "/sessions/:token/files/:id",
+  authenticate,
+  requireApproved,
+  async (req, res) => {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(404).json({ error: "File not found" });
+    }
+
+    const file = await FileMeta.findOne({
+      _id: req.params.id,
+      sessionToken: req.params.token,
+    });
+
+    if (!file) return res.status(404).json({ error: "File not found" });
+
+    // req.role is "host" or "guest". It must match who uploaded the file.
+    if (file.from !== req.role) {
+      return res
+        .status(403)
+        .json({ error: "Only the person who sent this file can remove it" });
+    }
+
+    // Delete the real file from disk, then its record
+    await fs.promises
+      .unlink(path.join(UPLOAD_DIR, file.storedName))
+      .catch(() => {});
+    await FileMeta.deleteOne({ _id: file._id });
+
+    // LIVE: tell both devices to drop it from their lists
+    req.app
+      .get("io")
+      .to(`session:${req.params.token}`)
+      .emit("file:removed", { id: file._id.toString() });
+
+    res.json({ ok: true });
+  }
+);
+
 module.exports = router;
